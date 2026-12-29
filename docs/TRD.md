@@ -1,6 +1,6 @@
 ---
 title: Technical Requirements Document (TRD) — Aryo Wirastomo Personal Website & AI Operating System
-version: 1.0
+version: 1.1
 status: Canonical Technical Truth
 owner: Aryo Wirastomo (giantdut)
 companion_doc: docs/PRD.md
@@ -11,6 +11,7 @@ last_verified: 2026-12-29
 
 **System:** Personal Website (`aryowirastomo`) + Personal AI Operating System (AI OS)  
 **Date / Last Verified:** `2026-12-29`  
+**Revision Note (`v1.1`):** Incorporates the vetted `mattpocock/skills` builder-agent toolchain (upstream MIT, pinned commit `558baad362af1352fb24c7998d758ba15ed8d581`, `2026-12-28`) into repository layout (§2.3), AAIF builder skills governance (§6.2), supply-chain & `PreToolUse` hook defenses (§8.3–§8.4), vertical-slice QA workflow (§9.3), and 2027 milestones (§11).  
 **Status Tags Used:** `PROPOSED` (recommended default, owner may override), `UNSET` (requires owner input before implementation), `[DECIDE]` (explicit decision gate with stated fallback), `[NEEDS DATA]` (empirical baseline required).  
 **Rule of Precedence:** Whenever this document conflicts with installed package versions in the scaffolded TurboStarter lockfile, **the repository's lockfile and actual code win**—log the drift and propose an explicit update here.
 
@@ -43,7 +44,8 @@ This repository originally contained seven overlapping root planning documents. 
 | :--- | :--- | :--- |
 | **`docs/PRD.md`** | **Product Truth** | Vision, user personas, module requirements, calm-tech UX principles, success metrics, and phase gates. |
 | **`docs/TRD.md`** *(this file)* | **Technical Truth** | Stack, monorepo layout, unified DB schema, API/auth contracts, AI OS engine, MCP/AAIF standards, security, evals, and ops. |
-| **`AGENTS.md` + `CLAUDE.md`** *(post-scaffold)* | **Builder Agent Entrypoint** | Keep TurboStarter's generated `AGENTS.md` intact; append concise links pointing to `docs/PRD.md`, `docs/TRD.md`, `docs/specs/`, and `docs/progress.md`. `CLAUDE.md` contains only `@AGENTS.md`. |
+| **`AGENTS.md` + `CLAUDE.md`** *(post-scaffold)* | **Builder Agent Entrypoint** | Keep TurboStarter's generated `AGENTS.md` intact; append concise links pointing to `docs/PRD.md`, `docs/TRD.md`, `docs/specs/`, `docs/progress.md`, and `## Agent skills` pointers (`docs/agents/*`). **`CLAUDE.md` contains ONLY `@AGENTS.md`.** |
+| **`docs/agents/` & `GLOSSARY.md`** | **Builder Skill Config & Ubiquitous Language** | `docs/agents/issue-tracker.md` (local `docs/specs/` or GitHub Issues config), `docs/agents/domain.md` (maps domain terms to `GLOSSARY.md` and ADRs to `docs/decisions.md` / `docs/adr/`), plus root `skills-lock.json` pinning vendored `.agents/skills/`. |
 | **`docs/specs/<feature>.md`** | **Feature Slices** | Per-feature implementation plans, exact files touched, and pass/fail acceptance checks written before coding. |
 | **`docs/decisions.md`** | **ADR / Decision Log** | Append-only record resolving `[DECIDE]` and `UNSET` items with rationale and rejected alternatives. |
 | **Root legacy specs** (`AGENTS.md`, `PROJECT.md`, `PRODUCTIVITY-APP.md`, `ai-os-2027.md`, `agent-playbook-2027.md`) | **Superseded Reference Archive** | Technical specifications superseded by `docs/TRD.md`; product specs superseded by `docs/PRD.md`. Retain unchanged until post-scaffold archive cleanup. |
@@ -198,23 +200,29 @@ aryowirastomo/
 ├── docs/
 │   ├── PRD.md                              # Canonical Product Truth
 │   ├── TRD.md                              # Canonical Technical Truth (this file)
+│   ├── agents/
+│   │   ├── issue-tracker.md                # Builder skill tracker config (local docs/specs/ or GitHub Issues)
+│   │   └── domain.md                       # Maps domain model terms -> GLOSSARY.md & ADRs -> docs/decisions.md / docs/adr/
 │   ├── specs/                              # Per-feature build specs
 │   ├── references/                         # API cheat sheets, UI inspiration screenshots
-│   ├── decisions.md                        # Append-only architecture & product decision log
+│   ├── decisions.md                        # Append-only architecture & product decision log (or docs/adr/)
 │   ├── backlog.md                          # Deferred ideas outside active phase
 │   └── progress.md                         # Active phase, gate checklist, next task
 ├── .agents/
-│   ├── skills/<kebab-case>/SKILL.md        # Canonical builder-agent skills (single source of truth)
+│   ├── skills/<kebab-case>/SKILL.md        # Canonical builder-agent skills (single source of truth; SHA-pinned --copy)
 │   └── state/<chore>.md                    # Builder-agent scheduled chore state ONLY (never app state)
-├── .claude/                                # Symlink bridge to .agents/ + settings.json deny rules
-├── AGENTS.md                               # TurboStarter base rules + concise pointer to docs/PRD.md & docs/TRD.md
-└── CLAUDE.md                               # Contains only: @AGENTS.md
+├── .claude/                                # Symlink bridge to .agents/ + settings.json deny rules + PreToolUse hook script
+├── GLOSSARY.md                             # Ubiquitous domain vocabulary (maintained inline by domain-modeling / grill-with-docs)
+├── skills-lock.json                        # Commit-SHA lockfile for copied .agents/skills/ (committed alongside vendored copies)
+├── AGENTS.md                               # TurboStarter base rules + concise pointers to docs/PRD.md, docs/TRD.md & ## Agent skills
+└── CLAUDE.md                               # Contains ONLY: @AGENTS.md (never edited by skill setup scripts)
 ```
 
 **Hard Dependency Boundaries:**
 - `apps/web` browser code calls `packages/api` via typed Hono RPC **only**. Browser code NEVER imports `@workspace/db`, `@workspace/ai`, `@workspace/connections`, or `@workspace/tasks`.
 - `packages/tasks` may import `@workspace/db`, `@workspace/shared`, `@workspace/ai`, and `@workspace/connections`. It **never** imports from `apps/`.
 - `packages/api` initiates Trigger.dev jobs from authenticated server handlers; the browser never triggers background jobs directly.
+- **Static Enforcement (Phase 2):** Evaluate wiring `dependency-cruiser` (reference pattern: `mattpocock/skills` `skills/in-progress/setup-ts-deep-modules/dependency-cruiser.config.cjs`) to mechanically enforce deep-module package entry points and the cross-package import boundaries above in CI.
 
 ### 2.4 Public-to-Private Routing & Publishing Pipeline
 
@@ -549,7 +557,55 @@ All MCP clients (connecting to Todoist, Linear, Readwise, Typefully, etc.) and a
 
 - Follow the AAIF open **Agent Skills (`SKILL.md`)** and **`AGENTS.md`** conventions so builder skills work across Claude Code, Codex, and Cursor without lock-in.
 - Store all builder skills once in `.agents/skills/<kebab-case>/SKILL.md` (uppercase `SKILL.md` mandatory for Linux/CI; `< 500` lines; optional `references/` and `scripts/`). Verify `.claude/skills/` symlinks point to `.agents/skills/`.
-- Respect the ~100 tokens/skill metadata budget and Claude Code's 1% context-window skill list ceiling (audit periodically with `/skill-doctor`). Keep frontmatter portable (`name`, `description` in third person).
+- Respect the ~100 tokens/skill metadata budget and Claude Code's **1% context-window skill-list ceiling** (audit periodically with `/skill-doctor`). Keep frontmatter portable (`name`, `description` in third person; user-only workflows set `disable-model-invocation: true` / `agents/openai.yaml` `allow_implicit_invocation: false`).
+- **Strict Separation Invariant (Builder vs. Runtime Skills):** **Repo Builder-Agent Skills** (static Markdown in `.agents/skills/` symlinked to `.claude/skills/`, pinned via `skills-lock.json`) govern coding agents developing this repository and are NEVER exposed to end-user AI OS prompts or database tables. **Runtime App-Agent Skills** live exclusively in PostgreSQL (`skills` + `skill_versions`, seeded from `packages/ai/skills/`), follow the Proven Gate (`≥ 5` clean manual runs AND `≥ 80%` accepted), and execute via `packages/ai` / Trigger.dev.
+
+#### Critical TurboStarter `CLAUDE.md` Safeguard
+
+Upstream `setup-matt-pocock-skills` (Step 4) prefers editing `CLAUDE.md` over `AGENTS.md` whenever `CLAUDE.md` exists. That violates TurboStarter's invariant that **`CLAUDE.md` contains ONLY `@AGENTS.md`**. Therefore:
+1. Do **not** install `setup-matt-pocock-skills` permanently (and never let any setup script write to `CLAUDE.md`).
+2. Author **`docs/agents/issue-tracker.md`** (configured for local `docs/specs/` or GitHub Issues) and **`docs/agents/domain.md`** (pointing domain vocabulary to root `GLOSSARY.md` and ADRs to `docs/decisions.md` or `docs/adr/`) directly.
+3. Place any `## Agent skills` pointer block strictly inside root **`AGENTS.md`**, keeping `CLAUDE.md` byte-identical to `@AGENTS.md`.
+
+#### Vetted Builder-Agent Skills Registry (20 Core Skills Baseline)
+
+Installing all 27 stable skills from the `mattpocock/skills` plugin on top of TurboStarter's 8 kit skills yields 35+ skills, risking Claude Code's 1% context-window skill-list ceiling before adding repo-specific skills (e.g., `adding-api-endpoints`). Instead, Phase 0 pins a curated **20-skill baseline** (8 TurboStarter + 12 `mattpocock/skills` vendored at commit `558baad362af1352fb24c7998d758ba15ed8d581`, MIT, `2026-12-28`, per §8.3), verified via `/skill-doctor`:
+
+| Skill (`name`) | Source & Path | Invocation | Builder Role & Integration Point |
+| :--- | :--- | :--- | :--- |
+| **TurboStarter Core Kit Pre-Installed (8)** | | | |
+| `turborepo`, `better-auth-best-practices`, `building-native-ui`, `native-data-fetching`, `vercel-react-best-practices`, `vercel-composition-patterns`, `web-design-guidelines`, `find-skills` | TurboStarter Core Kit (`.agents/skills/`) | Kit default | Stack conventions for Turborepo, Better Auth, React/Next.js, Base UI web design, and skill discovery *(alongside kit `/setup-new-feature` command and single-axis `code-reviewer` subagent)*. |
+| **Curated `mattpocock/skills` Core Subset (12 — SHA `558baad`)** | | | |
+| `grilling` | `skills/productivity/grilling` | model+user | Reusable design-tree interview primitive called by `grill-with-docs` and `improve-codebase-architecture`. |
+| `domain-modeling` | `skills/engineering/domain-modeling` | model+user | Sharpens ubiquitous language; updates `GLOSSARY.md` and ADRs (`docs/decisions.md` / `docs/adr/`) inline (`ADR-FORMAT.md`, `GLOSSARY-FORMAT.md`). |
+| `grill-with-docs` | `skills/engineering/grill-with-docs` | user-only | Pre-feature relentless design interview that updates `GLOSSARY.md` and ADRs inline before spec authoring (§9.3 Step 1). |
+| `to-spec` | `skills/engineering/to-spec` | user-only | Synthesizes an aligned conversation into `docs/specs/<feature>.md` (with explicit test seams) or configured tracker; no interview. |
+| `to-tickets` | `skills/engineering/to-tickets` | user-only | Breaks a spec into tracer-bullet vertical-slice tickets with blocking edges (aligns with PRD `FR-M4-03` & §9.3). |
+| `tdd` | `skills/engineering/tdd` | model+user | Red-green-refactor TDD one vertical slice at a time; bundles `mocking.md` & `tests.md` for public-interface testing and `$0` mocked CI (§9.3 Step 8). |
+| `implement` | `skills/engineering/implement` | user-only | Orchestrates `/tdd` → atomic commit → `/code-review` across a spec or ticket slice (§9.3 Steps 2–9). |
+| `codebase-design` | `skills/engineering/codebase-design` | model+user | Ousterhout deep modules, seams, testability, and AI-navigability across `packages/*` (`DEEPENING.md`, `DESIGN-IT-TWICE.md`). |
+| `improve-codebase-architecture` | `skills/engineering/improve-codebase-architecture` | user-only | Scans codebase for deepening opportunities, outputs visual HTML report (`HTML-REPORT.md`), then grills chosen refactor (Phase 2 / Phase 4 anti-bloat). |
+| `code-review` | `skills/engineering/code-review` | model+user | Two-axis parallel subagent review since a fixed git point (**Standards** + **Spec**), complementing TurboStarter's `code-reviewer`. |
+| `diagnosing-bugs` | `skills/engineering/diagnosing-bugs` | model+user | Phased bug/perf diagnosis loop (repro → minimise → hypothesise → instrument → fix → regression test). Includes vetted 44L `scripts/hitl-loop.template.sh` (review/pin or strip `scripts/` per §8.3). |
+| `writing-for-agents` | `skills/productivity/writing-for-agents` | model+user | Authoring standard (`SKILL-MECHANICS.md`) for new `.agents/skills/*`, `AGENTS.md`, and `docs/agents/*` pointer docs. |
+
+#### Situational, Reference-Only & Explicitly Excluded Skills
+
+- **Situational / On-Demand Skills (not Phase 0 default — SHA-pin via `--copy` only when needed):**
+  - `implement-spec` (parallel subagents implementing a multi-ticket spec graph on one integration branch in Phase 1–2)
+  - `pr` (smallest visual PR summary, before/after evidence, and one-way/two-way door blast radius once opening PRs to protected `main`)
+  - `wayfinder` (shared decision-ticket maps for multi-session Phase 2–3 initiatives)
+  - `prototype` (throwaway single-HTML state/logic or toggleable UI route spikes for Tool Factory)
+  - `retro` (post-milestone coding-agent environment retrospectives, ordered by severity)
+  - `handoff` (compacts session into dated Markdown in `$TMPDIR`/`/tmp` when switching Claude Code ↔ Codex)
+  - `research` (repo-level primary-source engineering spikes — strictly separate from runtime Module 3 `research-brief`)
+  - `wizard` (**STRICTLY HUMAN-EXECUTED ONLY:** generates interactive bash setup scripts from its 235L `template.sh` using `umask 077`, writing `.env`, and calling `gh secret set` for manual Vercel/Trigger.dev/OAuth provisioning — **NEVER** executed by any builder or runtime agent)
+- **Reference-Only Patterns (do NOT install as `.agents/skills/`):**
+  - `skills/misc/git-guardrails-claude-code/scripts/block-dangerous-git.sh` (25L `jq` + exit-`2` `PreToolUse` hook pattern adapted directly into §8.4's `.claude/settings.json` guardrails).
+  - `skills/in-progress/setup-ts-deep-modules/dependency-cruiser.config.cjs` (96L static import-boundary config; reference for Phase 2 §2.3 Hard Dependency Boundary enforcement).
+- **Explicitly Excluded Skills (Out-of-Scope / Beta):**
+  - All `skills/in-progress/*` beta skills (`claude-handoff`, `ea`, `loop-me`, `perfect-docs`, `setup-ts-deep-modules`, `software-factory`, `writing-beats`, `writing-fragments`, `writing-shape` — notably `ea` and `writing-*` overlap conceptually with **runtime product** Modules 1 & 5, not the builder toolchain).
+  - `triage` (OSS multi-contributor issue/PR triage), `ask-matt` (router unnecessary for a curated 12-skill set), `grill-me` (redundant with `grill-with-docs` + `grilling`), `teach`, `to-questionnaire`, `wait-what`, `migrate-to-shoehorn`, `scaffold-exercises`, and permanent installation of `setup-matt-pocock-skills`.
 
 ### 6.3 `packages/connections` Adapter Contract & Dual-Path Integration
 
@@ -661,13 +717,24 @@ Permissions are gated deterministically by **blast radius and reversibility** in
    - A **Quarantined Reader LLM** (zero privileged tools, zero private context) reads untrusted web/document content wrapped in random per-request nonce delimiters and emits strictly Zod-validated structured JSON (`research_items`, extracted entities).
    - The **Privileged Planner LLM** receives only validated structured records and immutable source citations—never raw untrusted instructions.
 3. **MCP Tool-Description Hash Pinning:** On `connections.connect()` and `test()`, compute SHA-256 over the canonical sorted `tools/list` JSON (names, descriptions, input schemas) and store in `connections.tool_manifest_hash`. Before invoking any remote MCP server, verify the hash matches; on mismatch (potential tool-poisoning rug-pull), abort execution, mark connection `degraded`, and alert the owner.
-4. **Third-Party Skill Supply-Chain Policy:** Never auto-install marketplace skills. Any imported `SKILL.md` or `scripts/` requires manual line-by-line code review before commit.
+4. **Third-Party Skill Supply-Chain Policy (Hardened):**
+   - **Ban Auto-Updating Skill Plugins & Dual-Install:** NEVER install auto-updating skill marketplaces/plugins (`claude plugin install`, `codex plugin marketplace add` / `codex plugin add`, `copilot plugin ...`, or `autoUpdate: true`), and NEVER dual-install via both a plugin and `skills.sh` (duplicates every skill and doubles context-budget consumption).
+   - **Mandate 40-Char Commit-SHA Pinned `--copy` Vendoring:** Every third-party builder skill MUST be copied locally from an audited 40-character upstream commit SHA and committed alongside `skills-lock.json`:
+     ```bash
+     npx skills@1.10.1 add https://github.com/mattpocock/skills/tree/558baad362af1352fb24c7998d758ba15ed8d581/skills/<bucket>/<skill> --copy
+     ```
+   - **Stale Fork Warning:** Do **NOT** install from user fork `giantdut/mattpocock_skills` (**594 commits behind** upstream as of `2026-12-29`, last pushed `2026-04-27`) unless explicitly synced to an audited upstream SHA first.
+   - **Manual Line-by-Line Audit Status (`mattpocock/skills` @ `558baad`):** **35 of 39 skills are pure Markdown** (+ `agents/openai.yaml`). All 4 skills containing scripts/configs were inspected line-by-line (zero network exfiltration or obfuscation) with these mandatory rules:
+     - `diagnosing-bugs/scripts/hitl-loop.template.sh` *(44L benign interactive `read -r` repro helper warning against capturing credentials)*: review and pin at audited SHA, or strip `scripts/` locally if keeping `.agents/skills/` strictly script-free.
+     - `wizard/template.sh` *(235L bash lib using `umask 077`, writing `.env`, and running `gh secret set`)*: **STRICTLY HUMAN-EXECUTED ONLY** — NEVER executed by a builder or runtime agent.
+     - `git-guardrails-claude-code/scripts/block-dangerous-git.sh` *(25L `jq` + exit-`2` `PreToolUse` hook)*: reference-only pattern reused inside §8.4 below (do not install as a skill).
+     - `setup-ts-deep-modules/dependency-cruiser.config.cjs` *(96L static JS import-boundary config)*: Phase 2 reference only (§2.3).
 
 ### 8.4 Capability Sandboxing & Credential Brokering
 
 - **Execution Isolation:** Any untrusted code execution, headless browser run, or third-party script runs inside an isolated sandbox (**Firecracker microVM** via E2B/Daytona/Modal for cloud, or OS-level **macOS Seatbelt / Linux `bubblewrap` / Docker Sandbox** locally) with **deny-by-default network egress** (explicit domain allowlist; block RFC1918 and cloud metadata IP `169.254.169.254`).
 - **Encrypted Secret Storage & Proxy Brokering:** Store connection OAuth tokens/API keys in a host-side secret manager (**Infisical**, **1Password Service Account**, or cloud KMS `[DECIDE]`) or AES-256-GCM envelope-encrypted using a server-only master KEK; `connections.credential_ref` holds only the opaque reference. Inject real tokens at the server-side adapter / outbound proxy boundary—the LLM context never receives raw keys.
-- **Builder-Agent Guardrails (`.claude/settings.json`):** Enforce deny rules (`Read(**/.env*)`, `Edit(**/.env*)`, `Bash(rm *)`, `Bash(git push --force *)`, `ask` on `git push` / `vercel` / `db:reset`) backed by a `PreToolUse` hook returning exit code `2` (since command-string deny patterns alone can be bypassed by shell variants), plus GitHub branch protection on `main`.
+- **Builder-Agent Guardrails (`.claude/settings.json` + `PreToolUse` Hook):** Enforce deny/ask rules (`Read(**/.env*)`, `Edit(**/.env*)`, `Bash(rm *)`, `Bash(git push --force *)`, `ask` on `git push` / `vercel` / `db:reset`) backed by a repo-committed `PreToolUse` `jq` hook script returning **exit code `2`** (reusing the `jq` command-inspection + exit-`2` pattern from `mattpocock/skills` `git-guardrails-claude-code/scripts/block-dangerous-git.sh` to block `git push`, `git reset --hard`, `git clean -f`, `git branch -D`, `git checkout .`, `git restore .`, plus `.env*`, `rm *`, `db:reset`, and `vercel` deploys, since command-string deny patterns alone can be bypassed by shell variants), alongside GitHub branch protection on `main`.
 
 ### 8.5 Application Security & Compliance Controls
 
@@ -704,20 +771,25 @@ Every built-in skill maintains **≥ 10 golden test cases** (normal, missing inf
 
 ### 9.3 Feature Build Order & Automated Quality Gates
 
-Build every vertical slice in strict order:
-1. Write `docs/specs/<feature>.md` (problem, smallest version, out of scope, pass/fail checks) and confirm plan.
-2. Add Drizzle schema in `packages/db/src/schema/<domain>.ts` and export from index.
-3. Generate migration (`pnpm with-env turbo db:generate`), **read generated SQL**, apply (`pnpm with-env pnpm --filter @workspace/db db:migrate`).
-4. Define Zod request/response schemas in `packages/api/src/schema/<feature>.ts`.
-5. Implement `queries.ts` (mandatory `userId` filter) and `router.ts` (`enforceAuth` + `enforceOwner` + `validate`) in `packages/api/src/modules/<feature>/`; register in `packages/api/src/index.ts`.
-6. Implement AI skill/evals in `packages/ai` (if AI-powered) and Trigger.dev job in `packages/tasks` (if async/scheduled).
-7. Build typed client calls & UI in `apps/web/src/modules/<feature>/` using `@workspace/ui` (Base UI) and `packages/i18n`.
-8. Write Vitest unit tests (valid input, invalid input, signed-out `401`, non-owner `403`, cross-user isolation, failure path—using mocked LLM/Firecrawl clients so CI spends `$0`) and Playwright E2E tests.
-9. Run full verification pipeline + Lefthook pre-commit secret scan:
+Build every vertical slice in strict order, triggering the vetted builder skills from §6.2 at each phase boundary:
+1. **Align, Model & Spec (`grill-with-docs` + `domain-modeling` → `to-spec` → `to-tickets`):** Run `/grill-with-docs` (invokes `grilling` + `domain-modeling` to sharpen ubiquitous language in `GLOSSARY.md` and log ADRs in `docs/decisions.md` / `docs/adr/` inline) → `/to-spec` to synthesize `docs/specs/<feature>.md` (problem, smallest version, out of scope, explicit test seams, pass/fail checks) → `/to-tickets` to slice into tracer-bullet vertical-slice tickets with blocking edges (use optional `/prototype` for throwaway UI/state spikes). Confirm plan before coding.
+2. **Schema (`implement` / `codebase-design`):** Add Drizzle schema in `packages/db/src/schema/<domain>.ts` and export from index, keeping package entry points deep and cleanly encapsulated.
+3. **Migration:** Generate migration (`pnpm with-env turbo db:generate`), **read generated SQL**, apply (`pnpm with-env pnpm --filter @workspace/db db:migrate`).
+4. **Contracts:** Define Zod request/response schemas in `packages/api/src/schema/<feature>.ts`.
+5. **API & Data Access (`implement` + `tdd`):** Implement `queries.ts` (mandatory `userId` filter) and `router.ts` (`enforceAuth` + `enforceOwner` + `validate`) in `packages/api/src/modules/<feature>/`; register in `packages/api/src/index.ts`.
+6. **AI & Durable Jobs (`implement` + `tdd`):** Implement AI skill/evals in `packages/ai` (if AI-powered) and Trigger.dev job in `packages/tasks` (if async/scheduled).
+7. **Web UI:** Build typed client calls & UI in `apps/web/src/modules/<feature>/` using `@workspace/ui` (Base UI) and `packages/i18n`.
+8. **Vertical-Slice TDD & `$0` Mocked CI (`tdd` w/ `mocking.md` & `tests.md`):** Drive Steps 2–7 via `/implement` (or on-demand `/implement-spec` for multi-ticket parallel integration branches in Phase 1–2) and red-green-refactor `/tdd` one vertical slice at a time. Follow `tdd/mocking.md` & `tdd/tests.md` to test public interfaces without mock drift—covering valid input, invalid input, signed-out `401`, non-owner `403`, cross-user isolation, and failure paths using mocked LLM/Firecrawl clients so CI spends `$0`—plus Playwright E2E tests.
+9. **Automated Verification & Two-Axis Review (`code-review` + TurboStarter `code-reviewer`):** Run full verification pipeline + Lefthook pre-commit secret scan, then run two-axis **`/code-review`** (parallel **Standards** + **Spec** subagents) complementing TurboStarter's built-in `code-reviewer` subagent (and optional `/pr` when opening a PR to protected `main`):
    ```bash
    pnpm lint && pnpm format && pnpm typecheck && pnpm test && pnpm build
    pnpm --filter web test:e2e
    ```
+
+**Ongoing Engineering & Skill Maintenance Triggers:**
+- **Hard Bugs & Perf Regressions (`diagnosing-bugs`):** Run the phased diagnosis loop (repro → minimise → hypothesise → instrument → fix → regression test) for non-trivial failures.
+- **Periodic Architecture Deepening (`improve-codebase-architecture` + `codebase-design`):** Run deepening scans at Phase 2 and Phase 4 milestones to collapse shallow wrappers across `packages/*` before anti-bloat pruning.
+- **Authoring New Repo Skills (`writing-for-agents`):** Always apply `writing-for-agents` (`SKILL-MECHANICS.md`) when adding or updating `.agents/skills/*`, `AGENTS.md`, or `docs/agents/*`, followed by `/skill-doctor`.
 
 ### 9.4 Web UI Visual QA Loop & Planted Fault Test
 
@@ -792,11 +864,11 @@ Aligned with `docs/PRD.md`. Dates are `PROPOSED` for a solo builder working ~5 h
 
 | Phase | Target Window (`PROPOSED`) | Engineering Deliverables | Hard Technical Exit Gate |
 | :--- | :--- | :--- | :--- |
-| **Phase 0: Foundation, Public Shell & Context Setup** | Jan 2027 | Scaffold TurboStarter Core Kit (`new -k core`) unchanged; lockfile baseline green; Better Auth single-owner `enforceOwner` + Passkey/MFA; PostgreSQL + `pgvector` extension enabled; `.claude/settings.json` + `PreToolUse` hook; **`(public)` Personal Website shell** (`/`, `/writing`, `/tools`, `/subscribe`, `/rss.xml`, `/sitemap.xml`); **6-section Onboarding Interview + `context_profiles` Vault & Markdown export**; **Command Center skeleton**; **`$30/mo` spend circuit breaker** (with 80% `$24/mo` warning & `$3/day` soft guard); **5-day manual Daily Plan baseline**; Vercel staging + 1 Trigger.dev canary schedule. | `pnpm lint && format && typecheck && test && build` pass; non-owner receives `403`; agent cannot read dummy `.env.local`; zero secrets in `.next/static`; onboarding profiles reviewed & exported; 5-day manual Daily Plan baseline logged; canary job runs **7 consecutive days** laptop-closed with 0 duplicates. |
-| **Phase 1: AI OS Core, Productivity Hub, Wiki & Research** | Feb–Mar 2027 | Port AI Kit `chat`; implement Domains 1–2 (`decisions`, `sources`, `wiki_pages`, `wiki_links`, `memory_facts` w/ FTS) & Domain 5 core productivity (`inbox_items`, `projects`, `tasks`, `time_blocks`); **Today Cockpit**, **HITL Approval Queue UI (`approvals`)**, and **first read-only Calendar/Tasks connection (`packages/connections`)**; responsive web **`Cmd+K` quick capture**; `Ask` assistant (`ToolLoopAgent` + Model Gateway); Firecrawl server-only ingestion + CSV formula sanitizer; `research-brief` & `daily-plan` skills + 10-case eval suites; OTel → Arize Phoenix traces. | ≥ 8/10 "Ask my AI" accuracy with source citations; 100% prompt-injection red-team pass; `daily-plan` passes Proven Gate (**≥ 5 clean manual runs AND ≥ 80% accepted**); **≥ 10 cited research briefs** saved with verified URLs. *(Stop Rule: if used < 10 of 14 days, pause new features and diagnose.)* |
-| **Phase 2: Tool Factory, Personal Brand CMS, Cadence & Hybrid Memory** | Apr–Jun 2027 | Implement **Tool Factory** (`ideas`, `tools`), **Personal Branding & Public Website CMS publishing** (`content_drafts`, `public_posts` CMS sync, Tier 2 HITL publish to owned `(public)` CMS + Typefully/Ghost), and **Chat-to-Skill** promotion; Trigger.dev scheduled workflows (`wait.forToken`, SHA-256 `approvals`, `deliveries` claim, 3-failure auto-pause); nightly `sleep-time-consolidation` job; activate `pgvector` hybrid RRF when corpus > ~200 docs or evals show > 10% lexical misses. | Planted fault test passes (incl. 3-failure auto-pause); 4 consecutive weekly digests on time with 0 duplicates and 0 unapproved external writes; ≥ 80% brand drafts accepted with minor/no edits; `(public)` passes mobile `390×844` & desktop `1440×900` QA; 1 tool moves from scored idea → spec → live. |
-| **Phase 3: Marketing, Privacy-Isolated Life Spokes & Mobile PWA** | Jul–Sep 2027 | Implement **Marketing** (`launch-kit`, experiments, attribution); activate privacy-isolated Domain 6 **Life Spokes** (`finance_*` read-only via SimpleFIN/Enable Banking/CSV; `health_*` via direct APIs + Apple Health Auto Export; `habits`) locked to `SENSITIVE_LOCAL` (`local_only` default / audited opt-in `zdr_redacted`); ship **installable Mobile PWA offline capture (`IndexedDB`) + voice-to-inbox (`<3s`)**. | 0 unapproved external sends; automated test verifies Finance/Health payloads never route to non-ZDR cloud models; offline PWA capture syncs idempotently with 0 duplicates; ≥ 1 marketing channel shows tracked attribution. |
-| **Phase 4: Hardening, DR, Pruning & Scale Decision** | Oct–Dec 2027 | Execute full PostgreSQL backup + restore drill and Markdown Mirror round-trip check; red-team security & MCP hash-pinning audit; prune any job/skill unused > 30 days; evaluate post-v1 A2A `v1.0.0`, Expo 58, or Tauri v2; log private-vs-commercial SaaS (Vercel Pro + `packages/billing`) decision in `docs/decisions.md`. | Clean DB restore verified end-to-end; every remaining scheduled job shows positive `time_saved`; Phase 4 security & cost audit signed off. |
+| **Phase 0: Foundation, Public Shell & Context Setup** | Jan 2027 | Scaffold TurboStarter Core Kit (`new -k core`) unchanged; lockfile baseline green; Better Auth single-owner `enforceOwner` + Passkey/MFA; PostgreSQL + `pgvector` extension enabled; **SHA-pinned `--copy` install of 12 core `mattpocock/skills` (`558baad` + `skills-lock.json`)**, `docs/agents/{issue-tracker,domain}.md`, `GLOSSARY.md`, and `AGENTS.md` `## Agent skills` pointers (keeping `CLAUDE.md` strictly `@AGENTS.md`); `.claude/settings.json` + `PreToolUse` `jq` exit-`2` git/secret guardrail hook (§8.4); **`(public)` Personal Website shell** (`/`, `/writing`, `/tools`, `/subscribe`, `/rss.xml`, `/sitemap.xml`); **6-section Onboarding Interview + `context_profiles` Vault & Markdown export**; **Command Center skeleton**; **`$30/mo` spend circuit breaker** (with 80% `$24/mo` warning & `$3/day` soft guard); **5-day manual Daily Plan baseline**; Vercel staging + 1 Trigger.dev canary schedule. | `pnpm lint && format && typecheck && test && build` pass; `/skill-doctor` passes (20 total skills under 1% context cap) and `CLAUDE.md` contains only `@AGENTS.md`; non-owner receives `403`; `PreToolUse` hook blocks dangerous git commands and dummy `.env.local` reads; zero secrets in `.next/static`; onboarding profiles reviewed & exported; 5-day manual Daily Plan baseline logged; canary job runs **7 consecutive days** laptop-closed with 0 duplicates. |
+| **Phase 1: AI OS Core, Productivity Hub, Wiki & Research** | Feb–Mar 2027 | Port AI Kit `chat`; implement Domains 1–2 (`decisions`, `sources`, `wiki_pages`, `wiki_links`, `memory_facts` w/ FTS) & Domain 5 core productivity (`inbox_items`, `projects`, `tasks`, `time_blocks`) via §9.3 `grill-with-docs` → `to-spec` → `to-tickets` → `implement`/`tdd` → `code-review` (optional `implement-spec` for multi-ticket parallel integration branches); **Today Cockpit**, **HITL Approval Queue UI (`approvals`)**, and **first read-only Calendar/Tasks connection (`packages/connections`)**; responsive web **`Cmd+K` quick capture**; `Ask` assistant (`ToolLoopAgent` + Model Gateway); Firecrawl server-only ingestion + CSV formula sanitizer; `research-brief` & `daily-plan` skills + 10-case eval suites; OTel → Arize Phoenix traces. | ≥ 8/10 "Ask my AI" accuracy with source citations; 100% prompt-injection red-team pass; `daily-plan` passes Proven Gate (**≥ 5 clean manual runs AND ≥ 80% accepted**); **≥ 10 cited research briefs** saved with verified URLs. *(Stop Rule: if used < 10 of 14 days, pause new features and diagnose.)* |
+| **Phase 2: Tool Factory, Personal Brand CMS, Cadence & Hybrid Memory** | Apr–Jun 2027 | Implement **Tool Factory** (`ideas`, `tools`), **Personal Branding & Public Website CMS publishing** (`content_drafts`, `public_posts` CMS sync, Tier 2 HITL publish to owned `(public)` CMS + Typefully/Ghost), and **Chat-to-Skill** promotion; Trigger.dev scheduled workflows (`wait.forToken`, SHA-256 `approvals`, `deliveries` claim, 3-failure auto-pause); nightly `sleep-time-consolidation` job; activate `pgvector` hybrid RRF when corpus > ~200 docs or evals show > 10% lexical misses; run `improve-codebase-architecture` deepening scan and evaluate `dependency-cruiser` (`setup-ts-deep-modules` reference pattern) to enforce §2.3 Hard Dependency Boundaries in CI. | Planted fault test passes (incl. 3-failure auto-pause); 4 consecutive weekly digests on time with 0 duplicates and 0 unapproved external writes; ≥ 80% brand drafts accepted with minor/no edits; `(public)` passes mobile `390×844` & desktop `1440×900` QA; 1 tool moves from scored idea → spec → live. |
+| **Phase 3: Marketing, Privacy-Isolated Life Spokes & Mobile PWA** | Jul–Sep 2027 | Implement **Marketing** (`launch-kit`, experiments, attribution); activate privacy-isolated Domain 6 **Life Spokes** (`finance_*` read-only via SimpleFIN/Enable Banking/CSV; `health_*` via direct APIs + Apple Health Auto Export; `habits`) locked to `SENSITIVE_LOCAL` (`local_only` default / audited opt-in `zdr_redacted`); ship **installable Mobile PWA offline capture (`IndexedDB`) + voice-to-inbox (`<3s`)** (using optional on-demand `wayfinder` / `prototype` for multi-session planning & UI spikes). | 0 unapproved external sends; automated test verifies Finance/Health payloads never route to non-ZDR cloud models; offline PWA capture syncs idempotently with 0 duplicates; ≥ 1 marketing channel shows tracked attribution. |
+| **Phase 4: Hardening, DR, Pruning & Scale Decision** | Oct–Dec 2027 | Execute full PostgreSQL backup + restore drill and Markdown Mirror round-trip check; red-team security & MCP hash-pinning audit; run `improve-codebase-architecture` anti-bloat pass + `retro` builder-env audit alongside pruning any runtime job/skill unused > 30 days; evaluate post-v1 A2A `v1.0.0`, Expo 58, or Tauri v2; log private-vs-commercial SaaS (Vercel Pro + `packages/billing`) decision in `docs/decisions.md`. | Clean DB restore verified end-to-end; every remaining scheduled job shows positive `time_saved`; Phase 4 security & cost audit signed off. |
 
 ---
 
@@ -825,7 +897,7 @@ Record each resolution in `docs/decisions.md` before building dependent phases.
 
 - **TurboStarter Core & AI Kits:** [Stack](https://www.turbostarter.dev/docs/web/stack) · [Structure](https://www.turbostarter.dev/docs/web/installation/structure) · [Commands](https://www.turbostarter.dev/docs/web/installation/commands) · [AI Development](https://www.turbostarter.dev/docs/web/installation/ai-development) · [Integrate AI Kit](https://www.turbostarter.dev/ai/docs/integrate-core-kit) · [Trigger.dev Guide](https://www.turbostarter.dev/docs/web/background-tasks/trigger) · [Docs MCP](https://www.turbostarter.dev/mcp)
 - **AI Runtime & Durable Workflows:** [Vercel AI SDK 7 Agents](https://ai-sdk.dev/docs/agents/building-agents) · [AI SDK 7 Migration](https://ai-sdk.dev/docs/migration-guides/migration-guide-7-0) · [Trigger.dev v4.5 Changelog](https://trigger.dev/changelog/v4-5-0) · [Trigger.dev Docs](https://trigger.dev/docs) · [Anthropic Building Effective Agents](https://www.anthropic.com/engineering/building-effective-agents)
-- **Agent Interoperability Standards (AAIF):** [MCP Specification `2026-07-28` Changelog](https://modelcontextprotocol.io/specification/2026-07-28/changelog) · [A2A Protocol `v1.0.0`](https://a2a-protocol.org/latest/specification/) · [A2A Joins AAIF](https://aaif.io/blog/a2a-joins-aaif) · [Claude Code Skills](https://code.claude.com/docs/en/skills) · [Claude Code Permissions](https://code.claude.com/docs/en/permissions)
+- **Agent Interoperability Standards (AAIF) & Builder Toolchains:** [MCP Specification `2026-07-28` Changelog](https://modelcontextprotocol.io/specification/2026-07-28/changelog) · [A2A Protocol `v1.0.0`](https://a2a-protocol.org/latest/specification/) · [A2A Joins AAIF](https://aaif.io/blog/a2a-joins-aaif) · [Claude Code Skills](https://code.claude.com/docs/en/skills) · [Claude Code Permissions](https://code.claude.com/docs/en/permissions) · [mattpocock/skills](https://github.com/mattpocock/skills) (MIT, pinned commit `558baad362af1352fb24c7998d758ba15ed8d581`, `2026-12-28`)
 - **Memory, Context & Personal AI OS Architecture:** [Anthropic Effective Context Engineering](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents) · [Karpathy LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) · [Letta Sleep-Time Compute](https://www.letta.com/blog/sleep-time-compute/) · [Zep/Graphiti Bi-Temporal Memory](https://arxiv.org/abs/2501.13956) · [O'Reilly Open Source Agent Toolkit 2026](https://www.oreilly.com/radar/the-open-source-agent-toolkit-in-2026/) · [Nous Research Hermes Agent](https://github.com/nousresearch/hermes-agent) · [OpenClaw Docs](https://docs.openclaw.ai)
 - **Security & Threat Research:** [Simon Willison — The Lethal Trifecta](https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/) · [CaMeL Prompt Injection Defense](https://arxiv.org/abs/2503.18813) · [Multi-CaMeL (Oct 2026)](https://arxiv.org/html/2610.05640v1) · OpenClaw CVE-2026-25253 ("ClawBleed") & Claw Chain security advisories (2026)
 - **Productivity, Local-First, Finance, Health & Web Tools (Late-2026):** [Firecrawl MCP Docs](https://docs.firecrawl.dev/mcp-server) · [Todoist MCP vs API](https://www.scalekit.com/blog/todoist-mcp-vs-api) · [Linear MCP](https://linear.app/docs/mcp) · [Vikunja v2.7.0 MCP](https://vikunja.io/changelog/vikunja-2.7.0-was-released/) · [State of Obsidian 2026](https://obsidian.md/2026/) · [Logseq DB & Markdown Mirror (May 2026)](https://discuss.logseq.com/t/whats-new-with-logseq-db-may-16th-2026/35020) · [Heptabase MCP Tool Reference](https://support.heptabase.com/en/articles/17060792-heptabase-mcp-tool-reference) · [Actual Budget 26.12.0](https://actualbudget.org/docs/releases/) · [SimpleFIN Bridge](https://bridge.simplefin.org/) · [Wearable Platforms Shut Out Aggregators (Dec 2026)](https://sahha.ai/blog/wearable-platforms-shut-out-aggregator-apps/) · [Typefully MCP](https://support.typefully.com/en/articles/13128440-typefully-mcp-server) · [Ghost 6.0](https://ghost.org/changelog/6/) · [Tauri v2](https://v2.tauri.app/) · [Playwright CLI](https://playwright.dev/docs/getting-started-cli)
